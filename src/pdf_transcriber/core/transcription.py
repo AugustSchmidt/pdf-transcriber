@@ -3,6 +3,7 @@ import logging
 import asyncio
 import re
 import time
+from collections import Counter
 from typing import Callable, Awaitable
 from pathlib import Path
 
@@ -20,6 +21,9 @@ from pdf_transcriber.core.verification import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Attempts per page in one run. Failed pages stay pending, so a later run tries them again.
+_MAX_PAGE_ATTEMPTS = 3
 
 
 class TranscriptionEngine:
@@ -184,10 +188,18 @@ class TranscriptionEngine:
 
         # Main processing loop
         pages_processed = 0
+        attempts: Counter[int] = Counter()
         while True:
-            chunk_pages = state_mgr.get_next_chunk(chunk_size)
+            chunk_pages = [
+                page
+                for page in sorted(state_mgr.get_pending_pages())
+                if attempts[page] < _MAX_PAGE_ATTEMPTS
+            ]
+            if chunk_size > 0:
+                chunk_pages = chunk_pages[:chunk_size]
             if not chunk_pages:
                 break
+            attempts.update(chunk_pages)
 
             try:
                 # Track chunk timing
@@ -309,7 +321,18 @@ class TranscriptionEngine:
                 # Mark chunk pages as failed, continue to next chunk
                 for page_num in chunk_pages:
                     state_mgr.mark_page_failed(page_num, error_msg)
+                exhausted = [p for p in chunk_pages if attempts[p] >= _MAX_PAGE_ATTEMPTS]
+                if exhausted:
+                    logger.warning(
+                        f"Pages {exhausted} failed {_MAX_PAGE_ATTEMPTS} times; "
+                        f"skipping them for the rest of this run"
+                    )
                 continue
+
+        if not state_mgr.get_progress_summary().completed:
+            if event_emitter:
+                event_emitter.stop_heartbeat()
+            raise RuntimeError("No page could be transcribed; see the errors logged above")
 
         logger.info(f"✓ Transcription complete: {pages_processed} pages processed")
 
