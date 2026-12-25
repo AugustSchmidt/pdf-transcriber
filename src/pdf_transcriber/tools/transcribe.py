@@ -171,7 +171,8 @@ def register(mcp, config: Config):
             ollama_model=config.ollama_model,
             openai_base_url=config.openai_base_url,
             openai_api_key=config.openai_api_key,
-            openai_model=config.openai_model
+            openai_model=config.openai_model,
+            disable_table_extraction=config.disable_table_extraction,
         )
 
         # Determine actual chunk size (auto-chunking logic)
